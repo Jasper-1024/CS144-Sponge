@@ -131,78 +131,40 @@ func (r *Router) AddRoute(routePrefix uint32, prefixLength uint8, nextHop *Addre
 // routeOneDatagram sends a single datagram from the appropriate outbound interface
 // to the next hop, as specified by the route with the longest prefix_length that
 // matches the datagram's destination address.
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. Find the longest-prefix match in the routing table:
+//   - For each route entry, compute the mask from prefix_length
+//   - Check if (destination & mask) == (route_prefix & mask)
+//   - Track the route with the longest matching prefix_length
+//
+// 2. If no route matches, drop the datagram (return without doing anything)
+//
+// 3. Check TTL:
+//   - If TTL is 0 or would become 0 after decrement, drop the datagram
+//
+// 4. Decrement the TTL
+//
+// 5. Send the datagram out the appropriate interface:
+//   - If next_hop is nil (directly attached network), use the datagram's
+//     destination address as the next hop
+//   - Otherwise, use the next_hop from the routing table entry
+//   - Call iface.SendDatagram(dgram, nextHop)
 func (r *Router) routeOneDatagram(dgram *InternetDatagram) {
-	if dgram == nil {
-		return
-	}
-
-	dst := dgram.Header().Dst
-
-	// 1. Longest-prefix match over routing table
-	var best *routeEntry
-	var bestLen int8 = -1
-
-	for i := range r.routes {
-		rt := &r.routes[i]
-		if rt.length > 32 {
-			continue
-		}
-
-		var mask uint32
-		if rt.length == 0 {
-			mask = 0
-		} else {
-			mask = ^uint32(0) << (32 - rt.length)
-		}
-
-		if (dst & mask) != (rt.prefix & mask) {
-			continue
-		}
-
-		if int8(rt.length) > bestLen {
-			best = rt
-			bestLen = int8(rt.length)
-		}
-	}
-
-	// 2. If no route matches, drop the datagram
-	if best == nil {
-		return
-	}
-
-	// 3. If TTL is 0 or would become 0 after decrement, drop the datagram
-	if dgram.Header().TTL <= 1 {
-		return
-	}
-
-	// 4. Decrement TTL
-	dgram.Header().TTL--
-
-	// 5. Send the datagram out the appropriate interface to the next hop
-	//    - If next_hop is nil, use the datagram's destination as the next hop
-	var nextHop Address
-	if best.next != nil {
-		nextHop = *best.next
-	} else {
-		// Directly attached network: next hop is final destination
-		nextHop = FromIPv4Numeric(dst)
-	}
-
-	iface := r.Interface(best.iface)
-	if iface == nil {
-		return
-	}
-	iface.SendDatagram(dgram, nextHop)
+	panic("not implemented")
 }
 
 // Route routes packets between the interfaces.
 // Go through all the interfaces, and route every incoming datagram to its
 // proper outgoing interface.
+//
+// TODO: Your code here
+//
+// For each interface:
+//   - While there are datagrams in the interface's output queue
+//   - Pop each datagram and call routeOneDatagram
 func (r *Router) Route() {
-	for _, iface := range r.interfaces {
-		for len(iface.DatagramsOut()) > 0 {
-			dgram := iface.PopDatagram()
-			r.routeOneDatagram(dgram)
-		}
-	}
+	panic("not implemented")
 }
