@@ -1,6 +1,9 @@
 package socket
 
 import (
+	"math/rand"
+	"time"
+
 	"sponge-go/netif"
 	"sponge-go/tcp"
 )
@@ -10,6 +13,12 @@ type FdAdapterConfig struct {
 	Source      netif.Address // Source address (local)
 	Destination netif.Address // Destination address (remote)
 	Listening   bool          // Whether we're in listening mode
+
+	// Loss configuration (mirrors libsponge/tcp_helpers/tcp_config.hh):
+	// loss rates are in the range [0, 65535] and interpreted as a threshold
+	// compared against a uniform random uint16 value.
+	LossRateDown uint16 // Downlink loss rate (for lossy adapters)
+	LossRateUp   uint16 // Uplink loss rate (for lossy adapters)
 }
 
 // TCPOverIPv4Adapter is the base interface for TCP-over-IP adapters
@@ -225,4 +234,74 @@ func (a *NetworkInterfaceAdapter) Write(seg *tcp.TCPSegment) {
 // Tick is called periodically when time elapses
 func (a *NetworkInterfaceAdapter) Tick(msSinceLastTick uint64) {
 	a.iface.Tick(msSinceLastTick)
+}
+
+// ======================================================================
+// Lossy adapter: wraps any TCPOverIPv4Adapter and randomly drops reads/writes
+// using the loss rates configured in FdAdapterConfig.
+// This mirrors libsponge/tcp_helpers/lossy_fd_adapter.hh.
+// ======================================================================
+
+// LossyTCPOverIPv4Adapter decorates another adapter with random loss.
+type LossyTCPOverIPv4Adapter struct {
+	inner TCPOverIPv4Adapter
+	rng   *rand.Rand
+}
+
+// NewLossyTCPOverIPv4Adapter creates a lossy wrapper around an adapter.
+func NewLossyTCPOverIPv4Adapter(inner TCPOverIPv4Adapter) *LossyTCPOverIPv4Adapter {
+	return &LossyTCPOverIPv4Adapter{
+		inner: inner,
+		// Seed with time-based source; determinism is not required here.
+		rng: rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+}
+
+// shouldDrop implements the same logic as LossyFdAdapter::_should_drop in C++:
+// it interprets loss in [0, 65535] as a threshold on a random uint16.
+func (a *LossyTCPOverIPv4Adapter) shouldDrop(loss uint16) bool {
+	if loss == 0 {
+		return false
+	}
+	v := uint16(a.rng.Uint32() & 0xffff)
+	return v < loss
+}
+
+// Read reads from the underlying adapter and may drop the segment using
+// the configured downlink loss rate.
+func (a *LossyTCPOverIPv4Adapter) Read() *tcp.TCPSegment {
+	seg := a.inner.Read()
+	if seg == nil {
+		return nil
+	}
+	cfg := a.inner.Config()
+	if a.shouldDrop(cfg.LossRateDown) {
+		return nil
+	}
+	return seg
+}
+
+// Write writes via the underlying adapter and may drop the segment using
+// the configured uplink loss rate.
+func (a *LossyTCPOverIPv4Adapter) Write(seg *tcp.TCPSegment) {
+	cfg := a.inner.Config()
+	if a.shouldDrop(cfg.LossRateUp) {
+		return
+	}
+	a.inner.Write(seg)
+}
+
+// Tick passes through to the underlying adapter.
+func (a *LossyTCPOverIPv4Adapter) Tick(msSinceLastTick uint64) {
+	a.inner.Tick(msSinceLastTick)
+}
+
+// Config returns the underlying adapter configuration.
+func (a *LossyTCPOverIPv4Adapter) Config() *FdAdapterConfig {
+	return a.inner.Config()
+}
+
+// SetConfig sets the configuration on the underlying adapter.
+func (a *LossyTCPOverIPv4Adapter) SetConfig(config FdAdapterConfig) {
+	a.inner.SetConfig(config)
 }

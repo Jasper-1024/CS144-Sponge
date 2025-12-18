@@ -206,9 +206,11 @@ func (n *Network) exchangeFrames2(xName string, x *AsyncNetworkInterface, yName 
 	n.deliver(yName, yFrames, xName, x)
 
 	// Clear frames
-	for x.PopFrame() != nil {
+	for i := 0; i < len(xFrames); i++ {
+		x.PopFrame()
 	}
-	for y.PopFrame() != nil {
+	for i := 0; i < len(yFrames); i++ {
+		y.PopFrame()
 	}
 }
 
@@ -231,11 +233,14 @@ func (n *Network) exchangeFrames3(xName string, x *AsyncNetworkInterface,
 	n.deliver(zName, zFrames, yName, y)
 
 	// Clear frames
-	for x.PopFrame() != nil {
+	for i := 0; i < len(xFrames); i++ {
+		x.PopFrame()
 	}
-	for y.PopFrame() != nil {
+	for i := 0; i < len(yFrames); i++ {
+		y.PopFrame()
 	}
-	for z.PopFrame() != nil {
+	for i := 0; i < len(zFrames); i++ {
+		z.PopFrame()
 	}
 }
 

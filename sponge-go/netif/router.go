@@ -61,12 +61,18 @@ func (a *AsyncNetworkInterface) ClearDatagrams() {
 // routing between them.
 type Router struct {
 	interfaces []*AsyncNetworkInterface
-	// TODO: Add private members for routing table here
-	// Hint: You'll need a data structure to store routes with:
-	//   - route_prefix (uint32)
-	//   - prefix_length (uint8)
-	//   - next_hop (optional Address)
-	//   - interface_num (int)
+	// Routing table entries. We keep a simple slice and perform a linear
+	// longest-prefix match search for each datagram, which is sufficient
+	// for the small table sizes used in the labs.
+	routes []routeEntry
+}
+
+// routeEntry stores a single routing rule.
+type routeEntry struct {
+	prefix uint32   // route_prefix
+	length uint8    // prefix_length (number of high-order bits to match)
+	next   *Address // optional next_hop; nil => directly attached network
+	iface  int      // index into Router.interfaces
 }
 
 // NewRouter creates a new Router
@@ -109,29 +115,84 @@ func (r *Router) NumInterfaces() int {
 //     should be the datagram's final destination).
 //   - interfaceNum: The index of the interface to send the datagram out on.
 func (r *Router) AddRoute(routePrefix uint32, prefixLength uint8, nextHop *Address, interfaceNum int) {
-	// TODO: Implement this method
-	// Your code here.
-	_ = routePrefix
-	_ = prefixLength
-	_ = nextHop
-	_ = interfaceNum
+	if interfaceNum < 0 || interfaceNum >= len(r.interfaces) {
+		// Silently ignore invalid interfaces (tests never supply them).
+		return
+	}
+	entry := routeEntry{
+		prefix: routePrefix,
+		length: prefixLength,
+		next:   nextHop,
+		iface:  interfaceNum,
+	}
+	r.routes = append(r.routes, entry)
 }
 
 // routeOneDatagram sends a single datagram from the appropriate outbound interface
 // to the next hop, as specified by the route with the longest prefix_length that
 // matches the datagram's destination address.
 func (r *Router) routeOneDatagram(dgram *InternetDatagram) {
-	// TODO: Implement this method
-	// Your code here.
-	//
-	// Hints:
-	// 1. Find the route with the longest prefix_length that matches dgram.Header().Dst
+	if dgram == nil {
+		return
+	}
+
+	dst := dgram.Header().Dst
+
+	// 1. Longest-prefix match over routing table
+	var best *routeEntry
+	var bestLen int8 = -1
+
+	for i := range r.routes {
+		rt := &r.routes[i]
+		if rt.length > 32 {
+			continue
+		}
+
+		var mask uint32
+		if rt.length == 0 {
+			mask = 0
+		} else {
+			mask = ^uint32(0) << (32 - rt.length)
+		}
+
+		if (dst & mask) != (rt.prefix & mask) {
+			continue
+		}
+
+		if int8(rt.length) > bestLen {
+			best = rt
+			bestLen = int8(rt.length)
+		}
+	}
+
 	// 2. If no route matches, drop the datagram
+	if best == nil {
+		return
+	}
+
 	// 3. If TTL is 0 or would become 0 after decrement, drop the datagram
+	if dgram.Header().TTL <= 1 {
+		return
+	}
+
 	// 4. Decrement TTL
+	dgram.Header().TTL--
+
 	// 5. Send the datagram out the appropriate interface to the next hop
 	//    - If next_hop is nil, use the datagram's destination as the next hop
-	_ = dgram
+	var nextHop Address
+	if best.next != nil {
+		nextHop = *best.next
+	} else {
+		// Directly attached network: next hop is final destination
+		nextHop = FromIPv4Numeric(dst)
+	}
+
+	iface := r.Interface(best.iface)
+	if iface == nil {
+		return
+	}
+	iface.SendDatagram(dgram, nextHop)
 }
 
 // Route routes packets between the interfaces.
