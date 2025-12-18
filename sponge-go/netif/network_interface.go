@@ -78,70 +78,46 @@ func (n *NetworkInterface) PopFrame() *EthernetFrame {
 //   - nextHop: the IP address of the interface to send it to (typically a router
 //     or default gateway, but may also be another host if directly connected
 //     to the same network as the destination)
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. Look up the Ethernet address for nextHop in the ARP table
+// 2. If found and not expired (within ARPTableTTL):
+//   - Send the datagram in an Ethernet frame to that address
+//
+// 3. If not found or expired:
+//   - Check if there's already a pending ARP request for this IP (within ARPRequestTTL)
+//   - If yes, just queue the datagram to be sent when the reply arrives
+//   - If no, send an ARP request and queue the datagram
 func (n *NetworkInterface) SendDatagram(dgram *InternetDatagram, nextHop Address) {
-	ip := nextHop.IPv4Numeric()
-
-	// Check ARP table
-	if entry, ok := n.arpTable[ip]; ok && n.currentTime-entry.timestamp < ARPTableTTL {
-		n.sendIPv4Frame(dgram, entry.ethernetAddr)
-		return
-	}
-
-	// Check pending ARP
-	if pending, ok := n.pendingArp[ip]; ok && n.currentTime-pending.timestamp < ARPRequestTTL {
-		pending.datagrams = append(pending.datagrams, dgram)
-		return
-	}
-
-	// Send ARP request and queue datagram
-	n.sendARPRequest(ip)
-	n.pendingArp[ip] = &pendingEntry{
-		timestamp: n.currentTime,
-		datagrams: []*InternetDatagram{dgram},
-	}
+	panic("not implemented")
 }
 
+// RecvFrame receives an Ethernet frame and responds appropriately.
+//
+// If type is IPv4, returns the datagram.
+// If type is ARP request, learn a mapping from the "sender" fields, and send an ARP reply.
+// If type is ARP reply, learn a mapping from the "sender" fields.
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. Check if the frame is addressed to us (our Ethernet address or broadcast)
+//   - If not, return nil
+//
+// 2. If the frame type is IPv4:
+//   - Parse the payload as an InternetDatagram
+//   - Return the datagram
+//
+// 3. If the frame type is ARP:
+//   - Parse the payload as an ARPMessage
+//   - Learn the sender's IP-to-Ethernet mapping (update arpTable)
+//   - If it's an ARP request for our IP address, send an ARP reply
+//   - If we have pending datagrams for the sender's IP, send them now
+//   - Return nil
 func (n *NetworkInterface) RecvFrame(frame *EthernetFrame) *InternetDatagram {
-	// Check destination
-	if frame.Header().Dst != n.ethernetAddress && frame.Header().Dst != ETHERNET_BROADCAST {
-		return nil
-	}
-
-	switch frame.Header().Type {
-	case TYPE_IPv4:
-		dgram := NewInternetDatagram()
-		if dgram.Parse(frame.Payload()) != nil {
-			return nil
-		}
-		return dgram
-
-	case TYPE_ARP:
-		arp := NewARPMessage()
-		if arp.Parse(frame.Payload()) != nil {
-			return nil
-		}
-
-		// Learn sender's address
-		n.arpTable[arp.SenderIPAddr] = arpEntry{
-			ethernetAddr: arp.SenderEthernetAddr,
-			timestamp:    n.currentTime,
-		}
-
-		// Reply if request for our IP
-		if arp.Opcode == ARP_OPCODE_REQUEST && arp.TargetIPAddr == n.ipAddress.IPv4Numeric() {
-			n.sendARPReply(arp.SenderEthernetAddr, arp.SenderIPAddr)
-		}
-
-		// Send pending datagrams
-		if pending, ok := n.pendingArp[arp.SenderIPAddr]; ok {
-			for _, dgram := range pending.datagrams {
-				n.sendIPv4Frame(dgram, arp.SenderEthernetAddr)
-			}
-			delete(n.pendingArp, arp.SenderIPAddr)
-		}
-	}
-
-	return nil
+	panic("not implemented")
 }
 
 // Tick is called periodically when time elapses
@@ -149,6 +125,8 @@ func (n *NetworkInterface) Tick(msSinceLastTick uint64) {
 	n.currentTime += msSinceLastTick
 }
 
+// sendIPv4Frame sends an IPv4 datagram in an Ethernet frame
+// Helper function - you may use this in your implementation
 func (n *NetworkInterface) sendIPv4Frame(dgram *InternetDatagram, dstEth EthernetAddress) {
 	frame := NewEthernetFrame()
 	frame.Header().Src = n.ethernetAddress
@@ -158,6 +136,8 @@ func (n *NetworkInterface) sendIPv4Frame(dgram *InternetDatagram, dstEth Etherne
 	n.framesOut = append(n.framesOut, frame)
 }
 
+// sendARPRequest sends an ARP request for the given IP address
+// Helper function - you may use this in your implementation
 func (n *NetworkInterface) sendARPRequest(targetIP uint32) {
 	arp := NewARPMessage()
 	arp.Opcode = ARP_OPCODE_REQUEST
@@ -173,6 +153,8 @@ func (n *NetworkInterface) sendARPRequest(targetIP uint32) {
 	n.framesOut = append(n.framesOut, frame)
 }
 
+// sendARPReply sends an ARP reply to the given Ethernet and IP address
+// Helper function - you may use this in your implementation
 func (n *NetworkInterface) sendARPReply(dstEth EthernetAddress, dstIP uint32) {
 	arp := NewARPMessage()
 	arp.Opcode = ARP_OPCODE_REPLY
