@@ -1,0 +1,14 @@
+{
+    "files.associations": {
+        "queue": "cpp",
+        "random": "cpp",
+        "iostream": "cpp",
+        "cstdint": "cpp",
+        "optional": "cpp",
+        "vector": "cpp",
+        "cstddef": "cpp",
+        "stdexcept": "cpp",
+        "string": "cpp",
+        "utility": "cpp"
+    }
+}
