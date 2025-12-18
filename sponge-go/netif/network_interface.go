@@ -1,10 +1,19 @@
 package netif
 
-// ARP timeout constants
 const (
 	ARPTableTTL   = 30000 // 30 seconds - how long an ARP mapping is valid
 	ARPRequestTTL = 5000  // 5 seconds - how long to wait before retrying ARP request
 )
+
+type arpEntry struct {
+	ethernetAddr EthernetAddress
+	timestamp    uint64
+}
+
+type pendingEntry struct {
+	timestamp uint64
+	datagrams []*InternetDatagram
+}
 
 // NetworkInterface translates between IP datagrams and Ethernet frames
 //
@@ -27,12 +36,9 @@ type NetworkInterface struct {
 	ethernetAddress EthernetAddress
 	ipAddress       Address
 	framesOut       []*EthernetFrame
-
-	// TODO: Add your private members here
-	// Hint: You'll need:
-	// - ARP table: map IP -> (MAC address, timestamp)
-	// - Pending ARP requests: map IP -> (timestamp, queued datagrams)
-	// - Current time tracker
+	arpTable        map[uint32]arpEntry
+	pendingArp      map[uint32]*pendingEntry
+	currentTime     uint64
 }
 
 // NewNetworkInterface creates a new NetworkInterface
@@ -41,7 +47,8 @@ func NewNetworkInterface(ethAddr EthernetAddress, ipAddr Address) *NetworkInterf
 		ethernetAddress: ethAddr,
 		ipAddress:       ipAddr,
 		framesOut:       make([]*EthernetFrame, 0),
-		// TODO: Initialize your private members
+		arpTable:        make(map[uint32]arpEntry),
+		pendingArp:      make(map[uint32]*pendingEntry),
 	}
 }
 
@@ -72,45 +79,112 @@ func (n *NetworkInterface) PopFrame() *EthernetFrame {
 //     or default gateway, but may also be another host if directly connected
 //     to the same network as the destination)
 func (n *NetworkInterface) SendDatagram(dgram *InternetDatagram, nextHop Address) {
-	// TODO: Implement this method
-	//
-	// Hints:
-	// 1. Convert nextHop to uint32 using nextHop.IPv4Numeric()
-	// 2. Check if we have the MAC address in our ARP table (and it's not expired)
-	// 3. If yes, send the datagram directly in an Ethernet frame
-	// 4. If no, check if we already have a pending ARP request (not expired)
-	// 5. If no pending request, send an ARP request and queue the datagram
-	// 6. If pending request exists, just queue the datagram
-	_ = dgram
-	_ = nextHop
+	ip := nextHop.IPv4Numeric()
+
+	// Check ARP table
+	if entry, ok := n.arpTable[ip]; ok && n.currentTime-entry.timestamp < ARPTableTTL {
+		n.sendIPv4Frame(dgram, entry.ethernetAddr)
+		return
+	}
+
+	// Check pending ARP
+	if pending, ok := n.pendingArp[ip]; ok && n.currentTime-pending.timestamp < ARPRequestTTL {
+		pending.datagrams = append(pending.datagrams, dgram)
+		return
+	}
+
+	// Send ARP request and queue datagram
+	n.sendARPRequest(ip)
+	n.pendingArp[ip] = &pendingEntry{
+		timestamp: n.currentTime,
+		datagrams: []*InternetDatagram{dgram},
+	}
 }
 
-// RecvFrame receives an Ethernet frame and responds appropriately.
-//
-// If type is IPv4, returns the datagram.
-// If type is ARP request, learn a mapping from the "sender" fields, and send an ARP reply.
-// If type is ARP reply, learn a mapping from the "sender" fields.
-//
-// Returns the IPv4 datagram if the frame contains one destined for us, nil otherwise.
 func (n *NetworkInterface) RecvFrame(frame *EthernetFrame) *InternetDatagram {
-	// TODO: Implement this method
-	//
-	// Hints:
-	// 1. Check if frame is destined for us (our MAC or broadcast)
-	// 2. If IPv4 frame: parse and return the datagram
-	// 3. If ARP frame:
-	//    a. Parse the ARP message
-	//    b. Learn the sender's MAC address (update ARP table)
-	//    c. If it's a request for our IP, send an ARP reply
-	//    d. If we have pending datagrams for the sender's IP, send them now
-	_ = frame
+	// Check destination
+	if frame.Header().Dst != n.ethernetAddress && frame.Header().Dst != ETHERNET_BROADCAST {
+		return nil
+	}
+
+	switch frame.Header().Type {
+	case TYPE_IPv4:
+		dgram := NewInternetDatagram()
+		if dgram.Parse(frame.Payload()) != nil {
+			return nil
+		}
+		return dgram
+
+	case TYPE_ARP:
+		arp := NewARPMessage()
+		if arp.Parse(frame.Payload()) != nil {
+			return nil
+		}
+
+		// Learn sender's address
+		n.arpTable[arp.SenderIPAddr] = arpEntry{
+			ethernetAddr: arp.SenderEthernetAddr,
+			timestamp:    n.currentTime,
+		}
+
+		// Reply if request for our IP
+		if arp.Opcode == ARP_OPCODE_REQUEST && arp.TargetIPAddr == n.ipAddress.IPv4Numeric() {
+			n.sendARPReply(arp.SenderEthernetAddr, arp.SenderIPAddr)
+		}
+
+		// Send pending datagrams
+		if pending, ok := n.pendingArp[arp.SenderIPAddr]; ok {
+			for _, dgram := range pending.datagrams {
+				n.sendIPv4Frame(dgram, arp.SenderEthernetAddr)
+			}
+			delete(n.pendingArp, arp.SenderIPAddr)
+		}
+	}
+
 	return nil
 }
 
 // Tick is called periodically when time elapses
 func (n *NetworkInterface) Tick(msSinceLastTick uint64) {
-	// TODO: Implement this method
-	//
-	// Hint: Update your internal time tracker
-	_ = msSinceLastTick
+	n.currentTime += msSinceLastTick
+}
+
+func (n *NetworkInterface) sendIPv4Frame(dgram *InternetDatagram, dstEth EthernetAddress) {
+	frame := NewEthernetFrame()
+	frame.Header().Src = n.ethernetAddress
+	frame.Header().Dst = dstEth
+	frame.Header().Type = TYPE_IPv4
+	frame.SetPayload(dgram.Serialize())
+	n.framesOut = append(n.framesOut, frame)
+}
+
+func (n *NetworkInterface) sendARPRequest(targetIP uint32) {
+	arp := NewARPMessage()
+	arp.Opcode = ARP_OPCODE_REQUEST
+	arp.SenderEthernetAddr = n.ethernetAddress
+	arp.SenderIPAddr = n.ipAddress.IPv4Numeric()
+	arp.TargetIPAddr = targetIP
+
+	frame := NewEthernetFrame()
+	frame.Header().Src = n.ethernetAddress
+	frame.Header().Dst = ETHERNET_BROADCAST
+	frame.Header().Type = TYPE_ARP
+	frame.SetPayload(arp.Serialize())
+	n.framesOut = append(n.framesOut, frame)
+}
+
+func (n *NetworkInterface) sendARPReply(dstEth EthernetAddress, dstIP uint32) {
+	arp := NewARPMessage()
+	arp.Opcode = ARP_OPCODE_REPLY
+	arp.SenderEthernetAddr = n.ethernetAddress
+	arp.SenderIPAddr = n.ipAddress.IPv4Numeric()
+	arp.TargetEthernetAddr = dstEth
+	arp.TargetIPAddr = dstIP
+
+	frame := NewEthernetFrame()
+	frame.Header().Src = n.ethernetAddress
+	frame.Header().Dst = dstEth
+	frame.Header().Type = TYPE_ARP
+	frame.SetPayload(arp.Serialize())
+	n.framesOut = append(n.framesOut, frame)
 }
