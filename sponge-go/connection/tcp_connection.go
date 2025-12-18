@@ -11,6 +11,11 @@ import (
 )
 
 // TCPConnection represents a complete endpoint of a TCP connection
+//
+// The TCPConnection combines a TCPSender and TCPReceiver to implement a
+// full-duplex TCP connection. It manages the connection state machine,
+// handles incoming segments, generates outgoing segments, and implements
+// the TCP state transitions.
 type TCPConnection struct {
 	cfg                        tcp.TCPConfig
 	receiver                   *receiver.TCPReceiver
@@ -68,19 +73,22 @@ func NewTCPConnection(cfg tcp.TCPConfig) *TCPConnection {
 }
 
 // Connect initiates a connection by sending a SYN segment
+//
+// TODO: Your code here
+// Call sender.FillWindow() to send SYN, then add ACK info to outgoing segments
 func (conn *TCPConnection) Connect() {
-	// First call to FillWindow() will send a SYN segment
-	conn.sender.FillWindow()
-	conn.addAcknoAndWindowToSend()
+	panic("not implemented")
 }
 
 // Write writes data to the outbound byte stream, and sends it over TCP if possible
 // Returns the number of bytes from data that were actually written
+//
+// TODO: Your code here
+// 1. Write data to sender's stream
+// 2. Call sender.FillWindow() to generate segments
+// 3. Add ACK info to outgoing segments
 func (conn *TCPConnection) Write(data []byte) int {
-	n, _ := conn.sender.StreamIn().Write(data)
-	conn.sender.FillWindow()
-	conn.addAcknoAndWindowToSend()
-	return n
+	panic("not implemented")
 }
 
 // RemainingOutboundCapacity returns the number of bytes that can be written right now
@@ -89,11 +97,13 @@ func (conn *TCPConnection) RemainingOutboundCapacity() int {
 }
 
 // EndInputStream shuts down the outbound byte stream (still allows reading incoming data)
+//
+// TODO: Your code here
+// 1. End the sender's input stream
+// 2. Call sender.FillWindow() to send FIN
+// 3. Add ACK info to outgoing segments
 func (conn *TCPConnection) EndInputStream() {
-	conn.sender.StreamIn().EndInput()
-	// After stream ends, may need to send FIN
-	conn.sender.FillWindow()
-	conn.addAcknoAndWindowToSend()
+	panic("not implemented")
 }
 
 // InboundStream returns the inbound byte stream received from the peer
@@ -122,94 +132,37 @@ func (conn *TCPConnection) State() *TCPState {
 }
 
 // SegmentReceived is called when a new segment has been received from the network
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. Reset the timer (timeSinceLastSegmentRecv = 0)
+// 2. Handle RST segment: call setRstState(false) and return
+// 3. Give segment to receiver
+// 4. If segment occupies sequence space, we need to send an ACK
+// 5. If ACK is set, inform sender via AckReceived
+// 6. Handle LISTEN state: if receiver got SYN and sender is closed, call Connect()
+// 7. Handle passive CLOSE: if receiver got FIN and sender is SYN_ACKED, set lingerAfterStreamsFinish = false
+// 8. Handle passive CLOSE completion: if both streams finished and not lingering, set isActive = false
+// 9. Handle keep-alive: if segment has no sequence space at ackno-1, send empty ACK
+// 10. Send empty ACK if needed
+// 11. Add ACK info to all outgoing segments
 func (conn *TCPConnection) SegmentReceived(seg *tcp.TCPSegment) {
-	// Reset timer
-	conn.timeSinceLastSegmentRecv = 0
-
-	header := seg.Header()
-
-	// Handle RST segment
-	if header.RST {
-		conn.setRstState(false)
-		return
-	}
-
-	// Give segment to TCPReceiver (receiver is robust enough to handle invalid segments)
-	conn.receiver.SegmentReceived(seg)
-
-	// Track if we need to send an empty ACK (any segment occupying sequence space needs ACK)
-	needEmptyAck := seg.LengthInSequenceSpace() > 0
-
-	// If ACK is set, inform TCPSender (will call FillWindow internally)
-	if header.ACK {
-		conn.sender.AckReceived(header.Ackno, header.Win)
-		// Note: AckReceived may cause new segments to be sent, which reduces
-		// the need for an empty ACK. This is handled by addAcknoAndWindowToSend()
-	}
-
-	// LISTEN state receiving SYN -> passive open (send SYN-ACK)
-	if receiverStateSummary(conn.receiver) == ReceiverSynRecv &&
-		senderStateSummary(conn.sender) == SenderClosed {
-		conn.Connect()
-		return
-	}
-
-	// Passive CLOSE: receiver got FIN, enter CLOSE_WAIT state
-	if receiverStateSummary(conn.receiver) == ReceiverFinRecv &&
-		senderStateSummary(conn.sender) == SenderSynAcked {
-		conn.lingerAfterStreamsFinish = false
-	}
-
-	// Passive CLOSE: both streams finished, enter CLOSED state
-	if !conn.lingerAfterStreamsFinish &&
-		receiverStateSummary(conn.receiver) == ReceiverFinRecv &&
-		senderStateSummary(conn.sender) == SenderFinAcked {
-		conn.isActive = false
-		return
-	}
-
-	// Keep-alive response: segment with no sequence space at ackno-1
-	if ackno, ok := conn.receiver.Ackno(); ok && seg.LengthInSequenceSpace() == 0 &&
-		header.Seqno.Equal(ackno.Sub(1)) {
-		needEmptyAck = true
-	}
-
-	// Send empty ACK if needed
-	if needEmptyAck {
-		conn.sender.SendEmptySegment()
-	}
-
-	// Add ackno and window to all segments waiting to be sent
-	conn.addAcknoAndWindowToSend()
+	panic("not implemented")
 }
 
 // Tick is called periodically when time elapses
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. Update timeSinceLastSegmentRecv
+// 2. Tell sender about time passage
+// 3. If too many consecutive retransmissions, send RST and abort
+// 4. Add ACK info to any retransmitted segments
+// 5. Check if linger period has expired (10 * RTTimeout)
 func (conn *TCPConnection) Tick(msSinceLastTick uint64) {
-	conn.timeSinceLastSegmentRecv += msSinceLastTick
-
-	// Tell the sender about time passage
-	conn.sender.Tick(msSinceLastTick)
-
-	// Abort if too many consecutive retransmissions
-	if conn.sender.ConsecutiveRetransmissions() > conn.cfg.MaxRetxAttempts {
-		// Clear any segments the sender wanted to retransmit
-		conn.sender.SegmentsOut() // Drain the queue
-		// Send RST and abort
-		conn.setRstState(true)
-		return
-	}
-
-	// Add ackno and window to any segments that Tick may have generated (retransmissions)
-	conn.addAcknoAndWindowToSend()
-
-	// Active CLOSE: check if linger period has expired
-	if conn.lingerAfterStreamsFinish &&
-		receiverStateSummary(conn.receiver) == ReceiverFinRecv &&
-		senderStateSummary(conn.sender) == SenderFinAcked &&
-		conn.timeSinceLastSegmentRecv >= 10*uint64(conn.cfg.RTTimeout) {
-		conn.isActive = false
-		conn.lingerAfterStreamsFinish = false
-	}
+	panic("not implemented")
 }
 
 // SegmentsOut returns TCPSegments that the TCPConnection has enqueued for transmission
@@ -286,21 +239,13 @@ func (conn *TCPConnection) sendRST(seqno wrapping.WrappingInt32, enterReset bool
 
 // addAcknoAndWindowToSend takes all segments from sender's output queue,
 // adds ackno and window size, then moves them to connection's output queue
+//
+// TODO: Your code here
+//
+// For each segment from sender.SegmentsOut():
+// 1. If receiver has an ackno, set ACK flag and Ackno field
+// 2. Set Win field to receiver's window size (capped at 65535)
+// 3. Send segment to conn.segmentsOut channel
 func (conn *TCPConnection) addAcknoAndWindowToSend() {
-	for _, seg := range conn.sender.SegmentsOut() {
-		if ackno, ok := conn.receiver.Ackno(); ok {
-			seg.Header().ACK = true
-			seg.Header().Ackno = ackno
-		}
-		windowSize := conn.receiver.WindowSize()
-		if windowSize > 65535 {
-			windowSize = 65535
-		}
-		seg.Header().Win = uint16(windowSize)
-		select {
-		case conn.segmentsOut <- seg:
-		default:
-			// Channel full - should not happen with buffer=100
-		}
-	}
+	panic("not implemented")
 }
