@@ -3,6 +3,13 @@ package bytestream
 import "io"
 
 // ByteStream is a reliable, in-order byte stream with bounded capacity.
+//
+// Bytes are written on the "input" side and read from the "output" side.
+// The byte stream is single-threaded (for use by one thread at a time).
+//
+// The writer can end the input, and then no more bytes can be written.
+// The reader can read bytes until the stream is empty and input has ended.
+//
 // Implements Ring Buffer for zero-copy and zero-reallocation performance.
 type ByteStream struct {
 	buffer   []byte // Fixed-size ring buffer
@@ -32,37 +39,20 @@ func NewByteStream(capacity int) *ByteStream {
 
 // Write writes data into the stream. Returns number of bytes written.
 // Implements io.Writer interface.
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. If input has ended, return (0, io.EOF)
+// 2. Calculate available space: capacity - size
+// 3. Write min(len(data), available) bytes
+// 4. Handle ring buffer wrap-around:
+//   - If writePos + n <= capacity: single contiguous write
+//   - Otherwise: two-part write (wrap around)
+//
+// 5. Update size, writePos, and bytesWritten
 func (bs *ByteStream) Write(data []byte) (int, error) {
-	if bs.inputEnded {
-		return 0, io.EOF
-	}
-
-	available := bs.capacity - bs.size
-	n := min(len(data), available)
-	if n == 0 {
-		return 0, nil
-	}
-
-	// Write data (may wrap around)
-	if bs.writePos+n <= bs.capacity {
-		// Single contiguous write
-		copy(bs.buffer[bs.writePos:], data[:n])
-		bs.writePos += n
-		if bs.writePos == bs.capacity {
-			bs.writePos = 0
-		}
-	} else {
-		// Two-part write (wraps around)
-		firstPart := bs.capacity - bs.writePos
-		copy(bs.buffer[bs.writePos:], data[:firstPart])
-		copy(bs.buffer[0:], data[firstPart:n])
-		bs.writePos = n - firstPart
-	}
-
-	bs.size += n
-	bs.bytesWritten += uint64(n)
-
-	return n, nil
+	panic("not implemented")
 }
 
 // RemainingCapacity returns available capacity for writing
@@ -78,76 +68,48 @@ func (bs *ByteStream) EndInput() {
 // Peek returns next n bytes without removing them.
 // Returns a slice that shares the underlying array with the buffer when data is contiguous.
 // IMPORTANT: Caller must not modify the returned slice.
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. Calculate readLen = min(n, size)
+// 2. If readLen == 0, return nil
+// 3. If data is contiguous (readPos + readLen <= capacity):
+//   - Return slice reference (zero-copy)
+//
+// 4. If data wraps around:
+//   - Allocate new buffer and copy both parts
 func (bs *ByteStream) Peek(n int) ([]byte, error) {
-	readLen := min(n, bs.size)
-	if readLen == 0 {
-		return nil, nil
-	}
-
-	// Check if data is contiguous (common case: zero-copy)
-	if bs.readPos+readLen <= bs.capacity {
-		// Data is contiguous, return slice reference (zero-copy!)
-		return bs.buffer[bs.readPos : bs.readPos+readLen], nil
-	}
-
-	// Rare case: data wraps around, must copy to temporary buffer
-	result := make([]byte, readLen)
-	firstPart := bs.capacity - bs.readPos
-	copy(result, bs.buffer[bs.readPos:])
-	copy(result[firstPart:], bs.buffer[:readLen-firstPart])
-	return result, nil
+	panic("not implemented")
 }
 
 // Pop removes n bytes from the buffer
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. Calculate readLen = min(n, size)
+// 2. Update readPos (handle wrap-around)
+// 3. Update size and bytesRead
 func (bs *ByteStream) Pop(n int) error {
-	readLen := min(n, bs.size)
-	if readLen == 0 {
-		return nil
-	}
-
-	bs.readPos += readLen
-	if bs.readPos >= bs.capacity {
-		bs.readPos -= bs.capacity
-	}
-	bs.size -= readLen
-	bs.bytesRead += uint64(readLen)
-
-	return nil
+	panic("not implemented")
 }
 
 // Read reads data from the stream and removes it.
 // Implements io.Reader interface.
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. If size == 0:
+//   - If inputEnded, return (0, io.EOF)
+//   - Otherwise return (0, nil)
+//
+// 2. Calculate readLen = min(len(p), size)
+// 3. Handle ring buffer wrap-around (similar to Write)
+// 4. Update readPos, size, and bytesRead
 func (bs *ByteStream) Read(p []byte) (int, error) {
-	if bs.size == 0 {
-		if bs.inputEnded {
-			return 0, io.EOF
-		}
-		return 0, nil
-	}
-
-	readLen := min(len(p), bs.size)
-
-	// Read data (may wrap around)
-	if bs.readPos+readLen <= bs.capacity {
-		// Single contiguous read
-		n := copy(p, bs.buffer[bs.readPos:bs.readPos+readLen])
-		bs.readPos += n
-		if bs.readPos == bs.capacity {
-			bs.readPos = 0
-		}
-		bs.size -= n
-		bs.bytesRead += uint64(n)
-		return n, nil
-	}
-
-	// Two-part read (wraps around)
-	firstPart := bs.capacity - bs.readPos
-	n := copy(p, bs.buffer[bs.readPos:])
-	n += copy(p[firstPart:], bs.buffer[:readLen-firstPart])
-	bs.readPos = readLen - firstPart
-	bs.size -= n
-	bs.bytesRead += uint64(n)
-	return n, nil
+	panic("not implemented")
 }
 
 // InputEnded returns true if the stream input has ended
@@ -189,3 +151,7 @@ func (bs *ByteStream) SetError(err error) {
 func (bs *ByteStream) Error() error {
 	return bs.err
 }
+
+// Ensure ByteStream implements io.Reader and io.Writer
+var _ io.Reader = (*ByteStream)(nil)
+var _ io.Writer = (*ByteStream)(nil)
