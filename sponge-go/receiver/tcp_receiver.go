@@ -15,9 +15,9 @@ type TCPReceiver struct {
 	reassembler *reassembler.StreamReassembler // Data structure for re-assembling bytes
 	capacity    int                            // The maximum number of bytes we'll store
 
-	synReceived     bool
-	isn             wrapping.WrappingInt32
-	finWithoutData  bool // Track if FIN was received without data
+	synReceived    bool
+	isn            wrapping.WrappingInt32
+	finWithoutData bool // Track if FIN was received without data
 }
 
 // NewTCPReceiver creates a new TCPReceiver
@@ -33,45 +33,29 @@ func NewTCPReceiver(capacity int) *TCPReceiver {
 }
 
 // SegmentReceived handles an inbound segment
+//
+// TODO: Your code here
+//
+// Key requirements:
+// 1. If the SYN flag is set, remember the initial sequence number (ISN)
+//   - Set synReceived = true
+//   - Store the ISN from header.Seqno
+//
+// 2. If SYN hasn't been received yet and this segment doesn't have SYN, ignore it
+//
+// 3. Convert the seqno to absolute seqno using wrapping.Unwrap
+//   - Use checkpoint = reassembler.StreamOut().BytesWritten() + 1
+//
+// 4. Calculate the stream index:
+//   - For SYN segment: streamIndex = absSeqno (SYN occupies seqno but not stream index)
+//   - For data segment: streamIndex = absSeqno - 1 (subtract 1 for SYN)
+//
+// 5. Push data to the StreamReassembler
+//   - Call reassembler.PushSubstring(payload, streamIndex, header.FIN)
+//
+// 6. Track if FIN arrives without data (for edge case handling)
 func (r *TCPReceiver) SegmentReceived(seg *tcp.TCPSegment) {
-	//
-	// Key requirements:
-	// 1. If the SYN flag is set, remember the initial sequence number (ISN)
-	// 2. Push any data to the StreamReassembler
-	//    - Convert the seqno to absolute seqno (stream index)
-	//    - Handle the SYN flag (it occupies one sequence number)
-	// 3. If the FIN flag is set, tell the reassembler about the EOF
-	//    - The FIN flag also occupies one sequence number
-	header := seg.Header()
-	if !r.synReceived {
-		if !header.SYN {
-			return
-		}
-		r.synReceived = true
-		r.isn = header.Seqno
-	}
-
-	// Use current stream position as checkpoint for unwrap
-	checkpoint := r.reassembler.StreamOut().BytesWritten() + 1
-	currAbsSeqno := wrapping.Unwrap(header.Seqno, r.isn, checkpoint)
-
-	// Reject duplicate SYN or segments before SYN
-	if currAbsSeqno == 0 && !header.SYN {
-		return
-	}
-
-	// Calculate stream index: SYN does not occupy stream index
-	streamIndex := currAbsSeqno - 1
-	if header.SYN {
-		streamIndex = currAbsSeqno // SYN segment's data starts at next byte
-	}
-
-	// Track if FIN arrives without data
-	if header.FIN && len(seg.Payload()) == 0 {
-		r.finWithoutData = true
-	}
-
-	r.reassembler.PushSubstring(seg.Payload(), streamIndex, header.FIN)
+	panic("not implemented")
 }
 
 // Ackno returns the ackno that should be sent to the peer.
@@ -79,29 +63,18 @@ func (r *TCPReceiver) SegmentReceived(seg *tcp.TCPSegment) {
 //
 // This is the beginning of the receiver's window, or in other words, the sequence number
 // of the first byte in the stream that the receiver hasn't received.
+//
+// TODO: Your code here
+//
+// The ackno should be:
+// - (zero, false) if the SYN hasn't been received yet
+// - ISN + 1 if SYN was received but no data yet
+// - ISN + 1 + (number of bytes written to stream) if data has been received
+// - ISN + 1 + (number of bytes written to stream) + 1 if FIN has been received and stream ended
+//
+// Use wrapping.Wrap to convert absolute ackno to relative ackno
 func (r *TCPReceiver) Ackno() (wrapping.WrappingInt32, bool) {
-	//
-	// The ackno should be:
-	// - (zero, false) if the SYN hasn't been received yet
-	// - ISN + 1 if SYN was received but no data yet
-	// - ISN + 1 + (number of bytes written to stream) if data has been received
-	// - ISN + 1 + (number of bytes written to stream) + 1 if FIN has been received
-
-	if !r.synReceived {
-		return wrapping.WrappingInt32{}, false
-	}
-
-	// Base ackno: ISN + 1 (SYN) + bytes written
-	absAckno := r.reassembler.StreamOut().BytesWritten() + 1
-	if r.reassembler.StreamOut().InputEnded() {
-		// FIN occupies one sequence number
-		// Exception: FIN without data that arrives after actual data
-		// shares sequence number with the last data byte
-		if !r.finWithoutData || r.reassembler.StreamOut().BytesWritten() == 0 {
-			absAckno += 1
-		}
-	}
-	return wrapping.Wrap(absAckno, r.isn), true
+	panic("not implemented")
 }
 
 // WindowSize returns the window size that should be sent to the peer.

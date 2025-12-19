@@ -53,9 +53,13 @@ func (w WrappingInt32) String() string {
 //   - isn: the initial sequence number
 //
 // Returns: the relative sequence number
+//
+// TODO: Your code here
+//
+// Hint: Use modulo arithmetic to wrap the 64-bit value into 32 bits
+// The result should be: (n + isn.rawValue) mod 2^32
 func Wrap(n uint64, isn WrappingInt32) WrappingInt32 {
-	// Hint: Use modulo arithmetic to wrap the 64-bit value into 32 bits
-	return WrappingInt32{rawValue: uint32(n) + isn.rawValue}
+	panic("not implemented")
 }
 
 // Unwrap transforms a 32-bit relative sequence number into a 64-bit absolute
@@ -72,24 +76,18 @@ func Wrap(n uint64, isn WrappingInt32) WrappingInt32 {
 // runs from the local TCPSender to the remote TCPReceiver and has one ISN,
 // and the other stream runs from the remote TCPSender to the local TCPReceiver and
 // has a different ISN.
+//
+// TODO: Your code here
+//
+// Steps:
+// 1. Calculate the offset within a 32-bit window: offset = (n.rawValue - isn.rawValue)
+// 2. If offset > checkpoint, no wrapping has occurred yet, return offset
+// 3. Otherwise, find which 32-bit window the checkpoint is in
+// 4. Return the absolute sequence number closest to checkpoint
+//
+// Hint: There are multiple possible absolute sequence numbers that could wrap to n.
+// You need to find the one closest to checkpoint. Consider using 2^31 (half of 32-bit space)
+// to help with the rounding.
 func Unwrap(n WrappingInt32, isn WrappingInt32, checkpoint uint64) uint64 {
-	const (
-		halfRange = 1 << 31 // Half of 32-bit space (2^31)
-		fullRange = 1 << 32 // Full 32-bit space (2^32)
-	)
-
-	// Calculate the offset within a 32-bit window
-	offsetU64 := uint64(n.rawValue - isn.rawValue)
-
-	// If the offset is already beyond checkpoint, no wrapping has occurred yet
-	if offsetU64 > checkpoint {
-		return offsetU64
-	}
-
-	// Find which 32-bit window the checkpoint is in by rounding to nearest
-	// Adding halfRange centers the rounding around the checkpoint
-	realCheckpoint := checkpoint - offsetU64 + halfRange
-	wrapNum := realCheckpoint / fullRange
-
-	return offsetU64 + wrapNum*fullRange
+	panic("not implemented")
 }
