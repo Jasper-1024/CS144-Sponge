@@ -29,7 +29,7 @@ type TCPSender struct {
 	nextSeqno                    uint64                 // The (absolute) sequence number for the next byte to be sent
 
 	outstanding        []*tcp.TCPSegment // Outstanding (unacknowledged) segments
-	bytesInFlight      int               // Cached bytes in flight (避免每次遍历)
+	bytesInFlight      int               // Cached bytes in flight
 	windowSize         uint16            // Receiver's advertised window size
 	consecutiveRetrans uint              // Number of consecutive retransmissions
 	maxPayloadSize     int               // Cached max payload size (1452 bytes)
@@ -85,86 +85,22 @@ func (s *TCPSender) StreamIn() *bytestream.ByteStream {
 
 // FillWindow creates and sends segments to fill as much of the window as possible
 //
+// TODO: Your code here
+//
 // This method should:
-// 1. Send a SYN segment if one hasn't been sent yet
+// 1. Send a SYN segment if one hasn't been sent yet (nextSeqno == 0)
 // 2. Read from the stream and create data segments that fit in the window
 // 3. Send a FIN segment if the stream has ended and space is available
-// 4. Respect the receiver's window size
+// 4. Respect the receiver's window size (zero window probing: treat 0 as 1)
 // 5. Track all sent segments for potential retransmission
+//
+// Key considerations:
+// - Available window = windowSize - bytesInFlight
+// - Payload size = min(available, maxPayloadSize, stream.BufferSize())
+// - FIN can be piggybacked on a data segment if there's room
+// - Use sendSegment() helper to send and track segments
 func (s *TCPSender) FillWindow() {
-	// Calculate effective window (zero window probing: treat 0 as 1)
-	effectiveWin := s.windowSize
-	if effectiveWin == 0 {
-		effectiveWin = 1
-	}
-
-	// Available window = window size - bytes in flight
-	available := int(effectiveWin) - s.BytesInFlight()
-
-	// === Phase 1: Send SYN ===
-	if s.nextSeqno == 0 {
-		seg := tcp.NewTCPSegment()
-		seg.Header().Seqno = s.NextSeqno()
-		seg.Header().SYN = true
-
-		s.sendSegment(seg)
-		s.nextSeqno = 1
-		return
-	}
-
-	// === Phase 2: Send data ===
-	for available > 0 && !s.stream.BufferEmpty() {
-		// Calculate payload size: min(available, MAX_PAYLOAD_SIZE, stream buffer)
-		payloadSize := min(available, s.maxPayloadSize, s.stream.BufferSize())
-
-		// Read data from stream
-		payload, _ := s.stream.Peek(payloadSize)
-
-		// Get buffer from pool and copy data
-		bufPtr := payloadPool.Get().(*[]byte)
-		buf := (*bufPtr)[:payloadSize]
-		copy(buf, payload)
-
-		s.stream.Pop(len(payload))
-
-		// Create segment
-		seg := tcp.NewTCPSegment()
-		seg.Header().Seqno = s.NextSeqno()
-		seg.SetPayload(buf)
-
-		s.nextSeqno += uint64(len(payload))
-		available -= len(payload)
-
-		// === Phase 3a: Try to piggyback FIN ===
-		if s.stream.Eof() && available > 0 {
-			seg.Header().FIN = true
-			s.nextSeqno++
-			available--
-		}
-
-		s.sendSegment(seg)
-
-		// If FIN was sent, we're done
-		if seg.Header().FIN {
-			return
-		}
-	}
-
-	// === Phase 3b: Send FIN only (stream ended but no data to send) ===
-	if s.stream.Eof() && available > 0 {
-		// Check if FIN already sent by examining if nextSeqno includes it
-		// nextSeqno should be: 1 (SYN) + stream.BytesWritten() + 1 (FIN)
-		expectedSeqnoWithFin := uint64(1 + s.stream.BytesWritten() + 1)
-
-		if s.nextSeqno < expectedSeqnoWithFin {
-			seg := tcp.NewTCPSegment()
-			seg.Header().Seqno = s.NextSeqno()
-			seg.Header().FIN = true
-
-			s.sendSegment(seg)
-			s.nextSeqno++
-		}
-	}
+	panic("not implemented")
 }
 
 // AckReceived processes a new acknowledgment from the receiver
@@ -173,83 +109,28 @@ func (s *TCPSender) FillWindow() {
 //   - ackno: The remote receiver's ackno (acknowledgment number)
 //   - windowSize: The remote receiver's advertised window size
 //
+// TODO: Your code here
+//
 // This method should:
-// 1. Check if the ackno acknowledges any new data
-// 2. Remove acknowledged segments from the outstanding queue
+// 1. Convert ackno to absolute sequence number using wrapping.Unwrap
+// 2. Reject ACKs that acknowledge unsent data (absAckno > nextSeqno)
 // 3. Update the window size
-// 4. Reset the retransmission timer if new data was acknowledged
-// 5. Reset consecutive retransmissions counter if progress was made
+// 4. Remove acknowledged segments from outstanding queue
+// 5. If new data was acknowledged:
+//   - Reset RTO to initial value
+//   - Reset consecutive retransmissions counter
+//   - Restart timer if there are still outstanding segments
+//   - Stop timer if all segments acknowledged
+//
+// 6. Call FillWindow() to send more data
 func (s *TCPSender) AckReceived(ackno wrapping.WrappingInt32, windowSize uint16) {
-	// Convert ackno to absolute sequence number
-	absAckno := wrapping.Unwrap(ackno, s.isn, s.nextSeqno)
-
-	// Reject ACKs that acknowledge unsent data
-	if absAckno > s.nextSeqno {
-		return
-	}
-
-	// Update window size (even if ACK is invalid)
-	s.windowSize = windowSize
-
-	// Remove acknowledged segments from outstanding queue (in-place deletion)
-	writeIdx := 0
-	hasNewAck := false
-
-	for readIdx := 0; readIdx < len(s.outstanding); readIdx++ {
-		seg := s.outstanding[readIdx]
-		segSeqno := wrapping.Unwrap(seg.Header().Seqno, s.isn, s.nextSeqno)
-		segLen := seg.LengthInSequenceSpace()
-		segEnd := segSeqno + segLen
-
-		if segEnd <= absAckno {
-			// Segment is fully acknowledged, discard it and return buffer to pool
-			hasNewAck = true
-			s.bytesInFlight -= int(segLen)
-
-			// Return payload buffer to pool if it came from pool (cap == 1452)
-			payload := seg.Payload()
-			if cap(payload) == 1452 && len(payload) > 0 {
-				// Reset slice to full capacity before returning to pool
-				fullBuf := payload[:cap(payload)]
-				payloadPool.Put(&fullBuf)
-			}
-		} else {
-			// Segment not yet acknowledged, keep it at writeIdx
-			s.outstanding[writeIdx] = seg
-			writeIdx++
-		}
-	}
-
-	// Truncate outstanding to actual length
-	s.outstanding = s.outstanding[:writeIdx]
-
-	// If new data was acknowledged (progress made)
-	if hasNewAck {
-		// Reset RTO to initial value
-		s.timer.rto = s.initialRetransmissionTimeout
-
-		// Reset consecutive retransmissions counter
-		s.consecutiveRetrans = 0
-
-		// Manage timer
-		if len(s.outstanding) > 0 {
-			// Still have outstanding segments, restart timer
-			s.timer.elapsed = 0
-		} else {
-			// All segments acknowledged, stop timer
-			s.timer.running = false
-			s.timer.elapsed = 0
-		}
-	}
-
-	// Try to send more data
-	s.FillWindow()
+	panic("not implemented")
 }
 
 // SendEmptySegment generates an empty-payload segment (useful for creating empty ACK segments)
 //
-// This is different from fill_window - it creates a segment with the current seqno
-// but doesn't advance next_seqno or add to outstanding segments (since it has no data).
+// This is different from FillWindow - it creates a segment with the current seqno
+// but doesn't advance nextSeqno or add to outstanding segments (since it has no data).
 func (s *TCPSender) SendEmptySegment() {
 	seg := tcp.NewTCPSegment()
 	seg.Header().Seqno = s.NextSeqno()
@@ -267,51 +148,19 @@ func (s *TCPSender) SendEmptySegment() {
 // Parameters:
 //   - msSinceLastTick: the number of milliseconds since the last call to this method
 //
+// TODO: Your code here
+//
 // This method should:
-//  1. Update the retransmission timer
-//  2. If the timer has expired and there are outstanding segments:
-//     a. Retransmit the earliest outstanding segment
-//     b. Increment consecutive retransmissions counter
-//     c. Double the RTO (exponential backoff), unless window size was zero
-//     d. Restart the timer
+//  1. If timer not running, return immediately
+//  2. Increment timer.elapsed by msSinceLastTick
+//  3. If timer hasn't expired (elapsed < rto), return
+//  4. If no outstanding segments, stop timer and return
+//  5. Retransmit the earliest outstanding segment (outstanding[0])
+//  6. Increment consecutive retransmissions counter
+//  7. Double the RTO (exponential backoff), but only if windowSize > 0
+//  8. Restart the timer (elapsed = 0)
 func (s *TCPSender) Tick(msSinceLastTick uint64) {
-	// Timer not running, nothing to do
-	if !s.timer.running {
-		return
-	}
-
-	// Increment timer
-	s.timer.elapsed += msSinceLastTick
-
-	// Check if timeout occurred
-	if s.timer.elapsed < uint64(s.timer.rto) {
-		return
-	}
-
-	// No outstanding segments, stop timer
-	if len(s.outstanding) == 0 {
-		s.timer.running = false
-		return
-	}
-
-	// Timeout: retransmit the earliest outstanding segment
-	oldestSeg := s.outstanding[0]
-	select {
-	case s.segmentsOut <- oldestSeg:
-	default:
-		// Channel full
-	}
-
-	// Increment consecutive retransmissions counter
-	s.consecutiveRetrans++
-
-	// Exponential backoff (only if window size > 0)
-	if s.windowSize > 0 {
-		s.timer.rto *= 2
-	}
-
-	// Restart timer
-	s.timer.elapsed = 0
+	panic("not implemented")
 }
 
 // BytesInFlight returns the number of bytes that have been sent but not yet acknowledged
