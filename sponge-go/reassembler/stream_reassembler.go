@@ -54,166 +54,38 @@ func NewStreamReassembler(capacity int) *StreamReassembler {
 //   - data: the substring
 //   - index: indicates the index (place in sequence) of the first byte in data
 //   - eof: the last byte of data will be the last byte in the entire stream
+//
+// TODO: Your code here
+//
+// Key requirements:
+// 1. Handle EOF:
+//   - If eof is true and not already received, record eofIndex = index + len(data)
+//   - If assembled >= eofIndex, call output.EndInput()
+//
+// 2. Validate and trim data:
+//   - Discard if data is empty
+//   - Discard if segment starts beyond capacity (index >= assembled + capacity)
+//   - Discard if already assembled (index + len(data) <= assembled)
+//   - Trim data that starts before assembled position
+//   - Trim data that extends beyond capacity
+//   - Trim data that extends beyond EOF
+//
+// 3. Fast path: if index == assembled and no unassembled data:
+//   - Write directly to output
+//   - Update assembled position
+//   - Store any overflow in unassembled
+//
+// 4. Handle overlapping segments:
+//   - Check for segments before current data that overlap
+//   - Remove segments that are completely covered by new data
+//   - Merge/trim as needed
+//
+// 5. Write contiguous data to output:
+//   - While there's a segment at assembled position
+//   - Write to output and update assembled
+//   - Check for EOF condition
 func (sr *StreamReassembler) PushSubstring(data []byte, index uint64, eof bool) {
-	// set eof index, only accept first eof
-	if eof && !sr.eofReceived {
-		sr.eofIndex = index + uint64(len(data))
-		// Special case: FIN without data beyond current assembled position
-		// This indicates FIN marks a future position where stream should end
-		if len(data) == 0 && index > sr.assembled {
-			sr.eofIndex = index + 1
-		}
-		sr.eofReceived = true
-	}
-
-	// check if can EndInput immediately
-	if sr.eofReceived && sr.assembled >= sr.eofIndex {
-		sr.output.EndInput()
-		if len(data) == 0 {
-			return
-		}
-	}
-
-	// no data
-	if len(data) <= 0 {
-		return
-	}
-	// segment start beyond capacity
-	if index >= sr.assembled+uint64(sr.capacity) {
-		return
-	}
-	// already assembled
-	if index+uint64(len(data)) <= sr.assembled {
-		return
-	}
-	// segment start before assembled
-	if index < sr.assembled {
-		data = data[sr.assembled-index:]
-		index = sr.assembled
-	}
-	// segment end beyond EOF
-	if sr.eofReceived {
-		if index >= sr.eofIndex {
-			return // completely beyond EOF
-		}
-		if index+uint64(len(data)) > sr.eofIndex {
-			data = data[:sr.eofIndex-index] // trim to EOF
-		}
-	}
-	// segment end beyond capacity
-	if index+uint64(len(data)) > sr.assembled+uint64(sr.capacity) {
-		data = data[:sr.assembled+uint64(sr.capacity)-index]
-	}
-
-	// fast path
-	if index == sr.assembled && sr.unassembled.Len() == 0 {
-		n, err := sr.output.Write(data)
-		if err != nil {
-			sr.SetError(err)
-			return
-		}
-		sr.assembled += uint64(n)
-		if n < len(data) {
-			sr.unassembled.Set(Substring{Index: sr.assembled, Data: data[n:]})
-			sr.unassembledBytes += len(data) - n
-		}
-		if sr.eofReceived && sr.assembled >= sr.eofIndex {
-			sr.output.EndInput()
-		}
-		return
-	}
-
-	dataIsFragmented := false
-	unassembledBytes := 0
-
-	// [assembled, index) range - check for overlapping segments before current data
-	sr.unassembled.Ascend(Substring{Index: sr.assembled}, func(substring Substring) bool {
-		if substring.Index >= index {
-			return false // stop when we reach or pass the target index
-		}
-		segEnd := substring.Index + uint64(len(substring.Data))
-		// no overlap
-		if segEnd < index {
-			return true
-		}
-		// data is fragmented (existing segment covers our data)
-		if segEnd >= index+uint64(len(data)) {
-			dataIsFragmented = true
-			return false
-		}
-		// overlap, truncate data
-		data = data[segEnd-index:]
-		index = segEnd
-		return false // break
-	})
-	if dataIsFragmented {
-		return // data is fragmented, return
-	}
-
-	toDelete := []Substring{}
-	// [index, index+len(data)) range - find overlapping segments to delete
-	sr.unassembled.Ascend(Substring{Index: index}, func(substring Substring) bool {
-		if substring.Index >= index+uint64(len(data)) {
-			return false // stop when we pass the end of our data
-		}
-		segEnd := substring.Index + uint64(len(substring.Data))
-
-		if segEnd <= index+uint64(len(data)) { // substring overlapped with data, del
-			toDelete = append(toDelete, substring)
-			return true
-		}
-
-		data = data[:substring.Index-index]
-		return false
-	})
-	for _, substring := range toDelete {
-		unassembledBytes -= len(substring.Data) // update unassembledBytes
-		sr.unassembled.Delete(substring)
-	}
-
-	if len(data) == 0 { // data is empty, return
-		return
-	}
-	sr.unassembled.Set(Substring{Index: index, Data: data}) // insert data
-	unassembledBytes += len(data)
-
-	// ordered write to output
-	for {
-		substring, ok := sr.unassembled.Get(Substring{Index: sr.assembled})
-		if !ok {
-			break // no data to write
-		}
-		if sr.output.RemainingCapacity() <= 0 {
-			break // output is full, return
-		}
-		tempData := substring.Data
-
-		n, err := sr.output.Write(tempData)
-		if err != nil {
-			sr.SetError(err)
-			return
-		}
-		if n == 0 {
-			break // no data to write
-		}
-
-		sr.assembled += uint64(n)
-		unassembledBytes -= n
-
-		sr.unassembled.Delete(substring)
-		if n < len(tempData) {
-			sr.unassembled.Set(Substring{Index: sr.assembled, Data: tempData[n:]})
-			break
-		}
-		if sr.eofReceived && sr.assembled >= sr.eofIndex {
-			sr.output.EndInput()
-		}
-	}
-
-	sr.unassembledBytes += unassembledBytes
-	if sr.eofReceived && sr.assembled >= sr.eofIndex {
-		sr.output.EndInput()
-	}
+	panic("not implemented")
 }
 
 // UnassembledBytes returns the number of bytes in the substrings stored
